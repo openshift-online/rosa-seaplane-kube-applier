@@ -290,6 +290,11 @@ Delete a resource (creates a `DeleteDesire` in DynamoDB):
 
 ## Testing
 
+### Helm chart
+
+The chart in `charts/kube-applier` is kept in sync with the Management Cluster chart in
+[`rosa-seaplane`](https://github.com/openshift-online/rosa-seaplane/tree/main/argocd/config/management-cluster/kube-applier).
+
 ### Unit tests
 
 ```bash
