@@ -1,4 +1,4 @@
-FROM registry.access.redhat.com/hi/go:latest-fips-builder@sha256:b1b67dee715182667391b1dd518a3935a95f2360fd96fc633d34a410bd592e1e
+FROM registry.access.redhat.com/hi/go:latest-fips-builder@sha256:32ec67b9a459fc53c73a08a8a43ac4e63be36570e8a6183506da93d1eb74a5ee
 
 USER root
 
