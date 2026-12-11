@@ -3,9 +3,9 @@
 ## Production deployment
 
 The production deployment of `kube-applier-aws` is defined in the
-`rosa-regional-platform` repository (`team/kas-poc` branch). One controller
-replica runs per Management Cluster, deployed via ArgoCD and provisioned via
-Terraform + CodePipeline.
+[`rosa-seaplane`](https://github.com/openshift-online/rosa-seaplane) repository.
+One controller replica runs per Management Cluster, deployed via ArgoCD and
+provisioned via Terraform + CodePipeline.
 
 ### DynamoDB table provisioning
 
@@ -99,7 +99,7 @@ DynamoDB access.
 ### Helm chart and ArgoCD
 
 The Helm chart lives at
-`argocd/config/management-cluster/kube-applier/` in `rosa-regional-platform`.
+`argocd/config/management-cluster/kube-applier/` in `rosa-seaplane`.
 ArgoCD deploys it via an ApplicationSet that injects `global.cluster_name`
 (the MC name) and `global.aws_region` at render time.
 

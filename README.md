@@ -60,7 +60,7 @@ When the kube-apiserver call cannot be executed:
 
 ## Database structure
 
-Every management cluster has **six** DynamoDB tables with IAM-enforced directional isolation,
+Every management cluster has **four** DynamoDB tables with IAM-enforced directional isolation,
 grouped into two prefixes:
 
 | Prefix | Agent access | Backend access | Contents |
@@ -68,21 +68,22 @@ grouped into two prefixes:
 | `mc-{clusterName}-specs` | read-only | read-write | Spec documents written by the backend |
 | `mc-{clusterName}-status` | read-write | read-only | Status documents written by the agent |
 
-Each prefix has three tables (one per desire type):
+Each prefix has two tables (apply and read desires):
 
 ```
 mc-{managementClusterName}-specs-applydesires    (agent: read-only)
-mc-{managementClusterName}-specs-deletedesires   (agent: read-only)
 mc-{managementClusterName}-specs-readdesires     (agent: read-only)
 
 mc-{managementClusterName}-status-applydesires   (agent: read-write)
-mc-{managementClusterName}-status-deletedesires  (agent: read-write)
 mc-{managementClusterName}-status-readdesires    (agent: read-write)
 ```
 
-All tables use `documentID` (string) as the partition key. DynamoDB Streams
-(`NEW_AND_OLD_IMAGES`) must be enabled on all specs tables so the informers can
-receive real-time change notifications.
+Deletion is modelled as `ApplyDesire` with `spec.type=Delete` — there are no
+separate `deletedesires` tables.
+
+All tables use `documentID` (string) as the partition key. The specs tables
+carry a `updateTime-index` GSI used by the two-speed polling watcher for
+change detection.
 
 ### Document IDs
 
@@ -232,16 +233,16 @@ make localstack
 # 2. Create Kind cluster + kube-applier-system namespace + RBAC
 make kind-setup
 
-# 3. Create the 6 DynamoDB tables for management cluster "mc01"
-for suffix in applydesires deletedesires readdesires; do
+# 3. Create the 4 DynamoDB tables for management cluster "mc01"
+for suffix in applydesires readdesires; do
   for prefix in mc-mc01-specs mc-mc01-status; do
     AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1 \
     aws --endpoint-url=http://127.0.0.1:4566 dynamodb create-table \
       --table-name "${prefix}-${suffix}" \
       --billing-mode PAY_PER_REQUEST \
-      --attribute-definitions AttributeName=documentID,AttributeType=S \
+      --attribute-definitions AttributeName=documentID,AttributeType=S AttributeName=shard,AttributeType=S AttributeName=updateTime,AttributeType=S \
       --key-schema AttributeName=documentID,KeyType=HASH \
-      --stream-specification StreamEnabled=true,StreamViewType=NEW_AND_OLD_IMAGES
+      --global-secondary-indexes 'IndexName=updateTime-index,KeySchema=[{AttributeName=shard,KeyType=HASH},{AttributeName=updateTime,KeyType=RANGE}],Projection={ProjectionType=KEYS_ONLY}'
   done
 done
 
@@ -292,8 +293,9 @@ Delete a resource (creates a `DeleteDesire` in DynamoDB):
 
 ### Helm chart
 
-The chart in `charts/kube-applier` is kept in sync with the Management Cluster chart in
-[`rosa-seaplane`](https://github.com/openshift-online/rosa-seaplane/tree/main/argocd/config/management-cluster/kube-applier).
+The chart in `charts/kube-applier` is the canonical source. It is deployed to
+Management Clusters via an ArgoCD Application in
+[`rosa-seaplane`](https://github.com/openshift-online/rosa-seaplane).
 
 ### Unit tests
 
