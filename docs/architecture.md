@@ -2,7 +2,7 @@
 
 `kube-applier-aws` is the AWS/DynamoDB port of `kube-applier-gcp`. It runs one
 controller replica per Management Cluster (MC) and bridges the desire loop
-written by [seaplane-operator](https://github.com/typeid/seaplane-operator)
+written by [seaplane-operator](https://github.com/openshift-online/rosa-seaplane-api/tree/main/seaplane-operator)
 into live Kubernetes objects on that cluster.
 
 ## System overview
@@ -145,4 +145,4 @@ and IAM — each controller role is scoped to its own MC's tables.
 
 For the seaplane-operator side of the desire loop — how desires are written
 and how status is consumed — see the
-[seaplane-operator architecture doc](https://github.com/typeid/seaplane-operator/blob/main/docs/architecture.md).
+[seaplane-operator architecture doc](https://github.com/openshift-online/rosa-seaplane-api/blob/main/seaplane-operator/docs/architecture.md).
