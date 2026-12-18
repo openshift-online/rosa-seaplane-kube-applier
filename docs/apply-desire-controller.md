@@ -160,4 +160,4 @@ unmarshals it on read. The same JSON-string convention applies to
 
 For the seaplane-operator side of ApplyDesire — how specs are written and
 status consumed — see the
-[seaplane-operator cluster controller doc](https://github.com/typeid/seaplane-operator/blob/main/docs/cluster-controller.md).
+[seaplane-operator cluster controller doc](https://github.com/openshift-online/rosa-seaplane-api/blob/main/seaplane-operator/docs/cluster-controller.md).
