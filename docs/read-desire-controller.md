@@ -128,4 +128,4 @@ production.
 
 For the seaplane-operator side of ReadDesire — how specs are written and
 status consumed — see the
-[seaplane-operator nodepool controller doc](https://github.com/typeid/seaplane-operator/blob/main/docs/nodepool-controller.md).
+[seaplane-operator nodepool controller doc](https://github.com/openshift-online/rosa-seaplane-api/blob/main/seaplane-operator/docs/nodepool-controller.md).
