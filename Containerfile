@@ -1,4 +1,4 @@
-FROM registry.access.redhat.com/hi/go:latest-fips-builder@sha256:36ecbea691891ac08065062e8f5d2fa69cd2043ede3b401af2d6eb3eac263284 AS builder
+FROM registry.access.redhat.com/hi/go:latest-fips-builder@sha256:05654f7c64ea3ef8d095cfe3b83919f0a9ace891d939cddd3e6ffdaebfa40437 AS builder
 
 USER root
 
@@ -9,7 +9,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -o /kube-applier-aws .
 
-FROM registry.access.redhat.com/hi/go:latest-fips@sha256:9aa5272d06e7e1f4c4845393f3877842ae684d24a1160d7fd328878dcf675a7e
+FROM registry.access.redhat.com/hi/go:latest-fips@sha256:a08d8e8bf06c9f944d2cf0e21f1f2ebe966f809de5e83dbac6036d94831e1c97
 COPY --from=builder /kube-applier-aws /kube-applier-aws
 USER 65532:65532
 ENTRYPOINT ["/kube-applier-aws"]
