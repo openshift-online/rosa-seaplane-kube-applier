@@ -112,18 +112,18 @@ new object with the same name.
 
 ## Enqueue policy and cooldown
 
-| Event type | Queued immediately? |
-|---|---|
-| Add (new spec) | Yes |
-| Update where `UpdateTime` changed | Yes |
+| Event type                                                                   | Queued immediately?     |
+| ---------------------------------------------------------------------------- | ----------------------- |
+| Add (new spec)                                                               | Yes                     |
+| Update where `UpdateTime` changed                                            | Yes                     |
 | Update where `UpdateTime` unchanged (informer resync, own status write echo) | Only if cooldown allows |
 
 Two separate cooldown periods apply:
 
-| Type | Cooldown | Reason |
-|---|---|---|
-| `ServerSideApply` | 10 min | Prevents busy-looping over own status write echoes |
-| `Delete` | 1 min | Keeps polling for finalizer completion promptly |
+| Type              | Cooldown | Reason                                             |
+| ----------------- | -------- | -------------------------------------------------- |
+| `ServerSideApply` | 10 min   | Prevents busy-looping over own status write echoes |
+| `Delete`          | 1 min    | Keeps polling for finalizer completion promptly    |
 
 On error the workqueue rate-limiter requeues the key with exponential backoff.
 
@@ -133,19 +133,19 @@ Both conditions are written on every reconcile pass.
 
 ### `Successful`
 
-| Reason | Status | Meaning |
-|---|---|---|
-| `NoErrors`            | `True` | SSA completed (ServerSideApply) or target is gone (Delete) |
-| `WaitingForDeletion`  | `False` | Object exists with `deletionTimestamp`; controller is polling |
-| `PreCheckFailed`      | `False` | Spec is invalid (missing fields, bad JSON, unknown type) |
-| `KubeAPIError`        | `False` | Kube API returned a 4xx or the SSA / Delete call failed |
+| Reason               | Status  | Meaning                                                       |
+| -------------------- | ------- | ------------------------------------------------------------- |
+| `NoErrors`           | `True`  | SSA completed (ServerSideApply) or target is gone (Delete)    |
+| `WaitingForDeletion` | `False` | Object exists with `deletionTimestamp`; controller is polling |
+| `PreCheckFailed`     | `False` | Spec is invalid (missing fields, bad JSON, unknown type)      |
+| `KubeAPIError`       | `False` | Kube API returned a 4xx or the SSA / Delete call failed       |
 
 ### `Degraded`
 
-| Value | Meaning |
-|---|---|
-| absent / `False` | No infrastructure problem |
-| `True` | A non-client, non-precondition error occurred (e.g. kube-apiserver unreachable, DynamoDB error) |
+| Value            | Meaning                                                                                         |
+| ---------------- | ----------------------------------------------------------------------------------------------- |
+| absent / `False` | No infrastructure problem                                                                       |
+| `True`           | A non-client, non-precondition error occurred (e.g. kube-apiserver unreachable, DynamoDB error) |
 
 Client errors (HTTP 4xx from kube-apiserver) and pre-check errors set
 `Successful=False` but leave `Degraded` absent — they reflect desire
@@ -160,4 +160,4 @@ unmarshals it on read. The same JSON-string convention applies to
 
 For the seaplane-operator side of ApplyDesire — how specs are written and
 status consumed — see the
-[seaplane-operator cluster controller doc](https://github.com/typeid/seaplane-operator/blob/main/docs/cluster-controller.md).
+[seaplane-operator cluster controller doc](https://github.com/openshift-online/rosa-seaplane-api/blob/main/seaplane-operator/docs/cluster-controller.md).
