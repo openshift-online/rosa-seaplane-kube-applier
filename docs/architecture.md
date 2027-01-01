@@ -2,7 +2,7 @@
 
 `kube-applier-aws` is the AWS/DynamoDB port of `kube-applier-gcp`. It runs one
 controller replica per Management Cluster (MC) and bridges the desire loop
-written by [seaplane-operator](https://github.com/typeid/seaplane-operator)
+written by [seaplane-operator](https://github.com/openshift-online/rosa-seaplane-api/tree/main/seaplane-operator)
 into live Kubernetes objects on that cluster.
 
 ## System overview
@@ -31,12 +31,12 @@ Four tables are provisioned per MC in the RC account. Table names follow the
 prefix convention passed to the controller via `--specs-table` and
 `--status-table` flags (ARN form in production):
 
-| Table suffix | Direction | GSI | PITR |
-|---|---|---|---|
-| `{mc}-specs-applydesires` | seaplane-operator → controller | `updateTime-index` | non-ephemeral |
-| `{mc}-specs-readdesires` | seaplane-operator → controller | `updateTime-index` | non-ephemeral |
-| `{mc}-status-applydesires` | controller → seaplane-operator | — | non-ephemeral |
-| `{mc}-status-readdesires` | controller → seaplane-operator | — | non-ephemeral |
+| Table suffix               | Direction                      | GSI                | PITR          |
+| -------------------------- | ------------------------------ | ------------------ | ------------- |
+| `{mc}-specs-applydesires`  | seaplane-operator → controller | `updateTime-index` | non-ephemeral |
+| `{mc}-specs-readdesires`   | seaplane-operator → controller | `updateTime-index` | non-ephemeral |
+| `{mc}-status-applydesires` | controller → seaplane-operator | —                  | non-ephemeral |
+| `{mc}-status-readdesires`  | controller → seaplane-operator | —                  | non-ephemeral |
 
 The partition key in every table is `documentID` (string). The specs tables
 carry a `updateTime-index` GSI (hash key: `shard`, range key: `updateTime`)
@@ -121,28 +121,28 @@ and IAM — each controller role is scoped to its own MC's tables.
 
 ## Scale characteristics
 
-| Dimension | Behaviour |
-|---|---|
-| Replicas | 1 active (leader elected); N standby |
-| Per-table concurrency | Configurable worker threadiness (default: 4 for apply, 1 for read manager) |
-| GSI fast-poll interval | 15 s (configurable via `--dynamo-poll-interval`) |
-| Full relist interval | 5 m (configurable via `--dynamo-relist-interval`) |
-| ApplyDesire SSA cooldown | 10 min for unchanged desires |
-| ApplyDesire Delete cooldown | 1 min (short to poll for finalizer completion) |
-| ReadDesire resync | 60 s unconditional ticker |
+| Dimension                   | Behaviour                                                                  |
+| --------------------------- | -------------------------------------------------------------------------- |
+| Replicas                    | 1 active (leader elected); N standby                                       |
+| Per-table concurrency       | Configurable worker threadiness (default: 4 for apply, 1 for read manager) |
+| GSI fast-poll interval      | 15 s (configurable via `--dynamo-poll-interval`)                           |
+| Full relist interval        | 5 m (configurable via `--dynamo-relist-interval`)                          |
+| ApplyDesire SSA cooldown    | 10 min for unchanged desires                                               |
+| ApplyDesire Delete cooldown | 1 min (short to poll for finalizer completion)                             |
+| ReadDesire resync           | 60 s unconditional ticker                                                  |
 
 ## Divergence from kube-applier-gcp
 
-| Dimension | GCP (Firestore) | AWS (DynamoDB) |
-|---|---|---|
-| Storage | Firestore named databases | DynamoDB tables |
-| Change stream | gRPC `collection.Snapshots()` | GSI two-speed poll (15 s fast / 5 m relist) |
-| Concurrency guard | Firestore `LastUpdateTime` precondition | `version` counter + `ConditionExpression` |
-| API errors | gRPC status codes | Go sentinel errors (`ErrNotFound`, `ErrPreconditionFailed`, `ErrAlreadyExists`) |
-| Metadata type | `FirestoreMetadata` | `DynamoDBMetadata` |
-| `KubeContent` wire format | Firestore nested map | JSON string in `spec_kubeContent` / `status_kubeContent` S attribute |
-| Credential delivery | GKE Workload Identity | EKS Pod Identity (cross-account) |
+| Dimension                 | GCP (Firestore)                         | AWS (DynamoDB)                                                                  |
+| ------------------------- | --------------------------------------- | ------------------------------------------------------------------------------- |
+| Storage                   | Firestore named databases               | DynamoDB tables                                                                 |
+| Change stream             | gRPC `collection.Snapshots()`           | GSI two-speed poll (15 s fast / 5 m relist)                                     |
+| Concurrency guard         | Firestore `LastUpdateTime` precondition | `version` counter + `ConditionExpression`                                       |
+| API errors                | gRPC status codes                       | Go sentinel errors (`ErrNotFound`, `ErrPreconditionFailed`, `ErrAlreadyExists`) |
+| Metadata type             | `FirestoreMetadata`                     | `DynamoDBMetadata`                                                              |
+| `KubeContent` wire format | Firestore nested map                    | JSON string in `spec_kubeContent` / `status_kubeContent` S attribute            |
+| Credential delivery       | GKE Workload Identity                   | EKS Pod Identity (cross-account)                                                |
 
 For the seaplane-operator side of the desire loop — how desires are written
 and how status is consumed — see the
-[seaplane-operator architecture doc](https://github.com/typeid/seaplane-operator/blob/main/docs/architecture.md).
+[seaplane-operator architecture doc](https://github.com/openshift-online/rosa-seaplane-api/blob/main/seaplane-operator/docs/architecture.md).

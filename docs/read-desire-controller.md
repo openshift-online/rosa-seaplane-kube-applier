@@ -88,12 +88,12 @@ status table item on its first sync.
 
 ## Enqueue policy
 
-| Event type | Manager behaviour |
-|---|---|
-| Add (new spec) | Enqueue immediately |
-| Update where `UpdateTime` changed | Enqueue immediately |
-| Update where `UpdateTime` unchanged | Cooldown-gated (10 min) |
-| Delete | Enqueue immediately (triggers controller stop) |
+| Event type                          | Manager behaviour                              |
+| ----------------------------------- | ---------------------------------------------- |
+| Add (new spec)                      | Enqueue immediately                            |
+| Update where `UpdateTime` changed   | Enqueue immediately                            |
+| Update where `UpdateTime` unchanged | Cooldown-gated (10 min)                        |
+| Delete                              | Enqueue immediately (triggers controller stop) |
 
 Per-instance controllers drive their own queue entirely from kube informer
 events and the 60-second resync ticker — they do not participate in the
@@ -103,11 +103,11 @@ manager's cooldown.
 
 ### `Successful`
 
-| Reason | Status | Meaning |
-|---|---|---|
-| `NoErrors`       | `True` | `status.kubeContent` reflects current state (present or absent) |
+| Reason           | Status  | Meaning                                                           |
+| ---------------- | ------- | ----------------------------------------------------------------- |
+| `NoErrors`       | `True`  | `status.kubeContent` reflects current state (present or absent)   |
 | `PreCheckFailed` | `False` | `spec.targetItem` is invalid (missing version, resource, or name) |
-| `KubeAPIError`   | `False` | Error reading from the kube informer cache or DynamoDB |
+| `KubeAPIError`   | `False` | Error reading from the kube informer cache or DynamoDB            |
 
 `status.kubeContent` being nil means the object does not exist — this is a
 valid terminal state, not an error.
@@ -128,4 +128,4 @@ production.
 
 For the seaplane-operator side of ReadDesire — how specs are written and
 status consumed — see the
-[seaplane-operator nodepool controller doc](https://github.com/typeid/seaplane-operator/blob/main/docs/nodepool-controller.md).
+[seaplane-operator nodepool controller doc](https://github.com/openshift-online/rosa-seaplane-api/blob/main/seaplane-operator/docs/nodepool-controller.md).

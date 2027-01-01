@@ -5,11 +5,14 @@ between Amazon DynamoDB and the local Kubernetes apiserver. It reads Desire docu
 from DynamoDB and reconciles them against the cluster.
 
 At a high level:
-1. `ApplyDesire` — a kube manifest in `.spec.kubeContent` to server-side-apply.
+
+1. `ApplyDesire` — `.spec.type` selects the operation:
+   - `ServerSideApply` (default): a kube manifest in `.spec.serverSideApply.kubeContent` to server-side-apply.
+   - `Delete`: a kube item in `.spec.targetItem` to delete.
+
    Success/failure is written to `.status.conditions["Successful"]`.
-2. `DeleteDesire` — a kube item in `.spec.targetItem` to delete.
-   Success/failure is written to `.status.conditions["Successful"]`.
-3. `ReadDesire` — a kube item in `.spec.targetItem` to list/watch+inform on.
+
+2. `ReadDesire` — a kube item in `.spec.targetItem` to list/watch+inform on.
    The observed content is written to `.status.kubeContent`.
    Success/failure is written to `.status.conditions["Successful"]`.
 
@@ -24,7 +27,7 @@ scale far beyond our needs.
 
 ## API structure
 
-The API types live in `internal/api/kubeapplier`.
+The API types live in `api/kubeapplier`.
 
 Every `*Desire` API interacts with a single Kubernetes resource instance.
 We do not support lists, label selection, or list-all.
@@ -43,53 +46,58 @@ so the management cluster name determines which tables the binary connects to.
 
 Each `*Desire` API has a list of conditions. One of those conditions is the `Successful` condition.
 `Successful` is true if the operation succeeded:
-1. For `ApplyDesire` — a successful server-side-apply.
-2. For `DeleteDesire` — the item is no longer present in the cluster.
+
+1. For `ApplyDesire` with `type: ServerSideApply` — a successful server-side-apply.
+2. For `ApplyDesire` with `type: Delete` — the item is no longer present in the cluster.
    This is NOT the same as the delete call succeeding; Kubernetes has finalizers.
 3. For `ReadDesire` — the list/watch succeeded and the informer synced.
 
 When the kube-apiserver call fails:
+
 - `.status.conditions["Successful"].status` is `False`
 - `.status.conditions["Successful"].reason` is `KubeAPIError`
 - `.status.conditions["Successful"].message` is the error from the kube-apiserver.
 
 When the kube-apiserver call cannot be executed:
+
 - `.status.conditions["Successful"].status` is `False`
 - `.status.conditions["Successful"].reason` is `PreCheckFailed`
 - `.status.conditions["Successful"].message` describes what prevented the call.
 
 ## Database structure
 
-Every management cluster has **six** DynamoDB tables with IAM-enforced directional isolation,
+Every management cluster has **four** DynamoDB tables with IAM-enforced directional isolation,
 grouped into two prefixes:
 
-| Prefix | Agent access | Backend access | Contents |
-|---|---|---|---|
-| `mc-{clusterName}-specs` | read-only | read-write | Spec documents written by the backend |
-| `mc-{clusterName}-status` | read-write | read-only | Status documents written by the agent |
+| Prefix                    | Agent access | Backend access | Contents                              |
+| ------------------------- | ------------ | -------------- | ------------------------------------- |
+| `mc-{clusterName}-specs`  | read-only    | read-write     | Spec documents written by the backend |
+| `mc-{clusterName}-status` | read-write   | read-only      | Status documents written by the agent |
 
-Each prefix has three tables (one per desire type):
+Each prefix has two tables (one per desire type):
 
 ```
 mc-{managementClusterName}-specs-applydesires    (agent: read-only)
-mc-{managementClusterName}-specs-deletedesires   (agent: read-only)
 mc-{managementClusterName}-specs-readdesires     (agent: read-only)
 
 mc-{managementClusterName}-status-applydesires   (agent: read-write)
-mc-{managementClusterName}-status-deletedesires  (agent: read-write)
 mc-{managementClusterName}-status-readdesires    (agent: read-write)
 ```
 
-All tables use `documentID` (string) as the partition key. DynamoDB Streams
-(`NEW_AND_OLD_IMAGES`) must be enabled on all specs tables so the informers can
-receive real-time change notifications.
+All tables use `documentID` (string) as the partition key. The specs tables carry an
+`updateTime-index` GSI (hash key `shard`, range key `updateTime`) that the informers poll
+for changes; DynamoDB Streams are not used. Deletion is an `ApplyDesire` with
+`spec.type=Delete`, so there are no separate delete tables. See
+[docs/architecture.md](docs/architecture.md) for the full layout.
 
 ### Document IDs
 
 Document IDs are deterministic UUID v5 values generated from:
+
 ```
 uuid.NewSHA1(namespaceUUID, "{taskKey}/{group}/{version}/{resource}/{namespace}/{name}")
 ```
+
 The namespace UUID is a fixed constant shared between the agent and backend
 (defined in `internal/desireid`). The same document ID in both the specs and status
 tables links a spec to its status.
@@ -103,7 +111,7 @@ If the document has changed since the last read, the write fails with
 
 ### KubeContent encoding
 
-`KubeContent` fields (`ApplyDesireSpec.KubeContent`, `ReadDesireStatus.KubeContent`)
+`KubeContent` fields (`spec.serverSideApply.kubeContent` on `ApplyDesire`, `status.kubeContent` on `ReadDesire`)
 use `dynamodbav:"-"` tags because the AWS SDK attributevalue codec cannot serialize
 `runtime.RawExtension`. The CRUD layer handles these manually: on write, `RawExtension.Raw`
 is stored as a JSON string in a separate top-level attribute (`spec_kubeContent` or
@@ -112,6 +120,7 @@ is stored as a JSON string in a separate top-level attribute (`spec_kubeContent`
 ### DynamoDB metadata
 
 Each desire type carries a `DynamoDBMetadata` struct with:
+
 - `DocumentID` — the DynamoDB partition key (UUID v5); stored via explicit `PutItem`, not as a struct attribute
 - `Version` — optimistic concurrency counter; incremented on every successful `Replace`
 - `UpdateTime` — wall-clock timestamp set on `Create` and `Replace`
@@ -121,8 +130,10 @@ Each desire type carries a `DynamoDBMetadata` struct with:
 
 - **EKS Pod Identity / IRSA**: pod service account → IAM role (no long-lived credentials)
 - Per-table IAM conditions enforce directional access:
-  - specs tables: `dynamodb:GetItem`, `dynamodb:Scan`, `dynamodb:DescribeStream`, `dynamodb:GetRecords`, `dynamodb:GetShardIterator`, `dynamodb:ListStreams`
-  - status tables: above plus `dynamodb:PutItem`, `dynamodb:DeleteItem`
+  - specs tables: `dynamodb:GetItem`, `dynamodb:Scan`, `dynamodb:Query` (including the GSI), `dynamodb:BatchGetItem`
+  - status tables: `dynamodb:GetItem`, `dynamodb:Scan`, `dynamodb:PutItem`, `dynamodb:DeleteItem`
+
+  See [docs/deployment.md](docs/deployment.md) for the exact policies.
 
 ### Go type details
 
@@ -130,11 +141,10 @@ The Go types live in `internal/database`.
 
 `KubeApplierDBClient` is the two-prefix handle. It exposes read-only accessors for
 the specs tables and full CRUD accessors for the status tables:
+
 - `ApplyDesireSpecs() SpecReader[ApplyDesire]` — read-only, specs tables
-- `DeleteDesireSpecs() SpecReader[DeleteDesire]` — read-only, specs tables
 - `ReadDesireSpecs() SpecReader[ReadDesire]` — read-only, specs tables
 - `ApplyDesireStatus() ResourceCRUD[ApplyDesire]` — read-write, status tables
-- `DeleteDesireStatus() ResourceCRUD[DeleteDesire]` — read-write, status tables
 - `ReadDesireStatus() ResourceCRUD[ReadDesire]` — read-write, status tables
 
 `SpecReader[T]` provides read-only operations: `Get` and `List`.
@@ -144,13 +154,12 @@ Sentinel errors — `ErrNotFound`, `ErrPreconditionFailed`, `ErrAlreadyExists` �
 by CRUD methods and tested with `IsNotFoundError`, `IsPreconditionFailedError`,
 `IsAlreadyExistsError` helpers. There is no gRPC dependency.
 
-Informers are constructed via `informers.NewKubeApplierInformers(specsClient, streamsClient, specsPrefix)`.
-They watch the **specs tables only** via DynamoDB Streams. Each informer uses:
-- An initial `Scan` (List) to populate the cache on startup
-- A `dynamodbstreams` shard poller (Watch) to stream document changes in real time
+Informers are constructed via `informers.NewKubeApplierInformers(specsClient, specsPrefix)`.
+They watch the **specs tables only** through the `seaplane-dynamo` two-speed engine:
 
-A `listWatchWithoutWatchListSemantics` wrapper opts out of client-go's WatchList bookmark
-protocol, which DynamoDB Streams does not support.
+- An initial `Scan` (List) to populate the cache on startup
+- A fast `Query` poll of the `updateTime-index` GSI (default 15 s) for changed documents
+- A periodic full relist (default 5 m) to catch additions and deletions
 
 The `internal/database/informers`, `internal/database/listers`, and
 `internal/database/listertesting` packages provide the informers and listers for the
@@ -170,33 +179,28 @@ is `gcp-hcp-kube-applier`.
 
 Uses the `ApplyDesire` informer to feed a sync function for `ApplyDesire` instances.
 When the sync loop runs it:
+
 1. Reads the spec from the specs table
 2. Decodes `spec.kubeContent` into an unstructured object
 3. Issues a server-side-apply with `force=true` via the dynamic client
 4. Writes `Successful` / `Degraded` conditions and `appliedResourceGeneration` to the status table
+
+For `type: Delete` it deletes `.spec.targetItem` instead and reports `Successful=True` only once
+the object is gone (finalizers drained).
 
 **Adopting existing resources:** SSA's `force=true` claims field ownership over fields the
 kube-applier writes even if a different field manager owned them previously, but it does not
 delete fields the prior owner wrote that are no longer in the object. Adoption is handled
 case-by-case rather than baked into the controller.
 
-This controller resyncs every 10 minutes (cooldown-gated).
-
-### DeleteDesireController
-
-Uses the `DeleteDesire` informer to feed a sync function for `DeleteDesire` instances.
-When the sync loop runs it:
-1. Gets the `.spec.targetItem` from the cluster
-   - If not found → writes `Successful=True` and returns
-   - If found with a `deletionTimestamp` → writes `Successful=False / WaitingForDeletion` and returns
-   - If found without a `deletionTimestamp` → issues a delete, then re-gets to check for finalizers
-2. Writes conditions to the status table
-
-This controller resyncs every 60 seconds (to poll finalizer completion).
+This controller resyncs every 10 minutes for server-side-apply desires and every minute for
+delete desires (to poll finalizer completion), cooldown-gated. See
+[docs/apply-desire-controller.md](docs/apply-desire-controller.md).
 
 ### ReadDesireKubernetesController
 
 One instance is created per `ReadDesire`. Each instance holds:
+
 1. The `.spec.targetItem`
 2. A single-item Kubernetes informer and lister
 3. A `KubeApplierDBClient` reference and the desire's document ID
@@ -221,27 +225,28 @@ When a `ReadDesire` is deleted, its controller is stopped and discarded.
 - [kind](https://kind.sigs.k8s.io/docs/user/quick-start/#installation)
 - [kubectl](https://kubernetes.io/docs/tasks/tools/)
 - [AWS CLI](https://aws.amazon.com/cli/) (for table management)
-- A LocalStack Pro auth token in `LOCALSTACK_AUTH_TOKEN` (or use the free image without streams)
+- Optional: a LocalStack Pro auth token in `LOCALSTACK_AUTH_TOKEN` (`make localstack` uses the free image otherwise)
 
 ### Quick start
 
 ```bash
-# 1. Start LocalStack (DynamoDB + Streams)
+# 1. Start LocalStack
 make localstack
 
 # 2. Create Kind cluster + kube-applier-system namespace + RBAC
 make kind-setup
 
-# 3. Create the 6 DynamoDB tables for management cluster "mc01"
-for suffix in applydesires deletedesires readdesires; do
+# 3. Create the 4 DynamoDB tables for management cluster "mc01"
+for suffix in applydesires readdesires; do
   for prefix in mc-mc01-specs mc-mc01-status; do
     AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1 \
     aws --endpoint-url=http://127.0.0.1:4566 dynamodb create-table \
       --table-name "${prefix}-${suffix}" \
       --billing-mode PAY_PER_REQUEST \
       --attribute-definitions AttributeName=documentID,AttributeType=S \
+        AttributeName=shard,AttributeType=S AttributeName=updateTime,AttributeType=S \
       --key-schema AttributeName=documentID,KeyType=HASH \
-      --stream-specification StreamEnabled=true,StreamViewType=NEW_AND_OLD_IMAGES
+      --global-secondary-indexes 'IndexName=updateTime-index,KeySchema=[{AttributeName=shard,KeyType=HASH},{AttributeName=updateTime,KeyType=RANGE}],Projection={ProjectionType=ALL}'
   done
 done
 
@@ -282,7 +287,7 @@ List resources (reads from the specs table and polls status):
 ./desirectl get configmap my-configmap -n default
 ```
 
-Delete a resource (creates a `DeleteDesire` in DynamoDB):
+Delete a resource (creates an `ApplyDesire` with `type: Delete` in DynamoDB):
 
 ```bash
 ./desirectl delete configmap my-configmap -n default
@@ -305,7 +310,7 @@ No external dependencies required.
 
 ### Integration tests — database layer (LocalStack only)
 
-Tests raw DynamoDB CRUD and Streams informers against a real LocalStack instance.
+Tests raw DynamoDB CRUD and the GSI-polling informers against a real LocalStack instance.
 No Kind cluster required.
 
 ```bash
@@ -318,24 +323,22 @@ LOCALSTACK_ENDPOINT=http://localhost:4566 \
 ### Integration tests — controller layer (LocalStack + Kind)
 
 End-to-end tests that run the full `app.Options.Run()` stack — informers, leader election,
-and all three controllers — against LocalStack (DynamoDB) and a Kind cluster
-(real kube-apiserver). Four scenarios are covered:
+and the controllers — against LocalStack (DynamoDB) and a Kind cluster
+(real kube-apiserver). These scenarios are covered:
 
-| Test | What it verifies |
-|---|---|
-| `TestIntegration_ApplyDesire` | `ApplyDesire` spec → ConfigMap appears on Kind + `Successful=True` in status |
-| `TestIntegration_DeleteDesire` | Pre-created ConfigMap → `DeleteDesire` → ConfigMap gone + `Successful=True` |
-| `TestIntegration_ReadDesire` | Pre-created ConfigMap → `ReadDesire` → `status.kubeContent` populated |
-| `TestIntegration_OptimisticConcurrency` | Two concurrent `Replace` calls → exactly one `ErrPreconditionFailed` |
+| Test                                    | What it verifies                                                                               |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `TestIntegration_ApplyDesire`           | `ApplyDesire` spec → ConfigMap appears on Kind + `Successful=True` in status                   |
+| `TestIntegration_DeleteDesire`          | Pre-created ConfigMap → `ApplyDesire` with `type: Delete` → ConfigMap gone + `Successful=True` |
+| `TestIntegration_ReadDesire`            | Pre-created ConfigMap → `ReadDesire` → `status.kubeContent` populated                          |
+| `TestIntegration_OptimisticConcurrency` | Two concurrent `Replace` calls → exactly one `ErrPreconditionFailed`                           |
+| `TestIntegration_PollerDetectsNewSpec`  | Spec written after startup → picked up by the GSI poller                                       |
 
 ```bash
-make localstack
-make kind-setup
-
-LOCALSTACK_ENDPOINT=http://localhost:4566 \
-  KUBECONFIG=$HOME/.kube/config \
-  make integration-test
+make test-integration
 ```
 
-Both `LOCALSTACK_ENDPOINT` and `KUBECONFIG` must be set; tests are skipped otherwise.
+`make test-integration` starts LocalStack and the Kind cluster if needed (`make infra-up`) and
+sets `LOCALSTACK_ENDPOINT` and `KUBECONFIG`; when running `go test` directly, both must be set
+or the tests are skipped.
 Each test creates its own uniquely-prefixed tables and removes them in `t.Cleanup`.
